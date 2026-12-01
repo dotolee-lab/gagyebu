@@ -540,17 +540,26 @@ function judgePred(p, hs, as){
   if (p.score) { const [a, b] = p.score.split(/[:\-]/).map(x => +x.trim()); o.score = isNaN(a) || isNaN(b) ? null : a === hs && b === as; } else o.score = null;
   return o;
 }
+const sgnN = v => (+v > 0 ? '+' : '') + (+v);
+// 핸디는 홈 기준으로 저장 → 화면에는 내가 고른 팀 기준으로 (예: 홈 +7.5에 원정 선택 = 원정 -7.5)
+const hcTxtOf = (p, home, away) => p.hc === 'home' ? `${home} ${sgnN(p.hcLine)}` : `${away} ${sgnN(-p.hcLine)}`;
+const chipR = (txt, v) => v === true ? `<span style="background:#e3f1e8;color:#2f7d4f;border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} ✓</span>`
+  : v === false ? `<span style="background:#f8e3df;color:var(--danger);border-radius:8px;padding:1px 8px;white-space:nowrap;text-decoration:line-through;text-decoration-thickness:1px">${txt}</span><span style="color:var(--danger);font-weight:700"> ✗</span>`
+  : v === 'push' ? `<span style="background:var(--line);border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} · 적특</span>` : `<span style="white-space:nowrap">${txt}</span>`;
 const mark = v => v === true ? '<span style="color:#2f7d4f;font-weight:700">✓</span>' : v === false ? '<span style="color:var(--danger);font-weight:700">✗</span>' : v === 'push' ? '<span class="muted">적특</span>' : '';
 function myPredLine(g){
   const p = predOf(g); if (!p) return '';
   const home = ko(g.home.name, g.league), away = ko(g.away.name, g.league);
-  const J = g.status === 'final' && g.hs != null ? judgePred(p, +g.hs, +g.as) : {};
+  const fin = g.status === 'final' && g.hs != null, J = fin ? judgePred(p, +g.hs, +g.as) : {};
   const parts = [];
-  if (p.win) parts.push(`${p.win === 'home' ? esc(home) + ' 승' : p.win === 'away' ? esc(away) + ' 승' : '무승부'} ${mark(J.win)}`);
-  if (p.ou) parts.push(`${p.ouLine} ${p.ou === 'over' ? '오버' : '언더'} ${mark(J.ou)}`);
-  if (p.hc) parts.push(`핸디 ${+p.hcLine > 0 ? '+' : ''}${p.hcLine} ${p.hc === 'home' ? esc(home) : esc(away)} ${mark(J.hc)}`);
-  if (p.score) parts.push(`스코어 ${esc(p.score)} ${mark(J.score)}`);
-  return `<div style="margin:6px 0 0;font-size:13px;color:var(--muted2)">✍️ <b style="color:var(--ink)">내 예측</b> ${parts.join(' · ') || '<span class="muted">비어 있음</span>'}${p.memo ? ` <span class="muted">— ${esc(p.memo)}</span>` : ''}</div>`;
+  if (p.win) parts.push(chipR(p.win === 'home' ? esc(home) + ' 승' : p.win === 'away' ? esc(away) + ' 승' : '무승부', J.win));
+  if (p.ou) parts.push(chipR(`${p.ouLine} ${p.ou === 'over' ? '오버' : '언더'}${fin ? ` <small>(총점 ${+g.hs + +g.as})</small>` : ''}`, J.ou));
+  if (p.hc) parts.push(chipR(`핸디 ${esc(hcTxtOf(p, home, away))}`, J.hc));
+  if (p.score) parts.push(chipR(`스코어 ${esc(p.score)}`, J.score));
+  const v = Object.values(J).filter(x => x === true || x === false), hit = v.filter(Boolean).length;
+  const badge = fin && v.length ? `<span class="tag ${hit === v.length ? 'win' : hit ? '' : 'lose'}" style="margin-left:6px">${hit === v.length ? '🎯 전부 적중' : hit ? `${hit}/${v.length} 적중` : '전부 빗나감'}</span>`
+    : g.status === 'live' ? '<span class="tag wait" style="margin-left:6px">경기 중</span>' : '';
+  return `<div style="margin:6px 0 0;font-size:13px;color:var(--muted2);display:flex;flex-wrap:wrap;gap:6px;align-items:center">✍️ <b style="color:var(--ink)">내 예측</b>${badge} ${parts.join(' ') || '<span class="muted">비어 있음</span>'}${p.memo ? ` <span class="muted">— ${esc(p.memo)}</span>` : ''}</div>`;
 }
 function myPredForm(g){
   const p = S.g.mpDraft || {...(predOf(g) || {})};
@@ -612,7 +621,7 @@ function predStatsPanel(Y){
   const rows = [['전체', list], ...Object.keys(LEAGUES).map(k => [LEAGUES[k], list.filter(p => p.league === k)]).filter(([, l]) => l.length)];
   const recent = all.slice().sort((a,b) => String(b.start || b.date).localeCompare(String(a.start || a.date))).slice(0, 15);
   const txt = p => [p.win ? (p.win === 'home' ? p.home + ' 승' : p.win === 'away' ? p.away + ' 승' : '무') + ' ' + mark(p.res?.win) : '',
-    p.ou ? `${p.ouLine} ${p.ou === 'over' ? '오버' : '언더'} ${mark(p.res?.ou)}` : '', p.hc ? `핸디 ${p.hcLine} ${p.hc === 'home' ? p.home : p.away} ${mark(p.res?.hc)}` : '',
+    p.ou ? `${p.ouLine} ${p.ou === 'over' ? '오버' : '언더'} ${mark(p.res?.ou)}` : '', p.hc ? `핸디 ${esc(hcTxtOf(p, p.home, p.away))} ${mark(p.res?.hc)}` : '',
     p.score ? `${esc(p.score)} ${mark(p.res?.score)}` : ''].filter(Boolean).join(' · ');
   return `<h2 style="font-size:16px;margin:24px 0 10px">내 예측 적중률 <small class="muted" style="font-weight:400">${Y}년 · 결과 나온 ${list.length}경기 / 적은 ${all.length}경기</small></h2>
     <div class="panel"><div class="tbl" style="border:0"><table><tr><th>리그</th><th class="num">승패</th><th class="num">언오버</th><th class="num">핸디</th><th class="num">스코어</th></tr>
