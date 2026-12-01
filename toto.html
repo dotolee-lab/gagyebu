@@ -536,13 +536,15 @@ function judgePred(p, hs, as){
   const o = {}, tot = hs + as;
   o.win = p.win ? (hs > as ? 'home' : hs < as ? 'away' : 'draw') === p.win : null;
   if (p.ou && p.ouLine !== '' && p.ouLine != null) { const l = +p.ouLine; o.ou = tot === l ? 'push' : (tot > l ? 'over' : 'under') === p.ou; } else o.ou = null;
-  if (p.hc && p.hcLine !== '' && p.hcLine != null) { const m = hs + (+p.hcLine) - as; o.hc = m === 0 ? 'push' : (m > 0 ? 'home' : 'away') === p.hc; } else o.hc = null;
+  if (p.hc && p.hcLine !== '' && p.hcLine != null) { const m = hs + (+p.hcLine) - as, soccer = SPORT(p.league) === 'soccer';
+    // 축구는 핸디 적용 후 동점이면 「핸디무」 결과 / 농구·야구는 적중특례
+    o.hc = m === 0 ? (soccer || p.hc === 'draw' ? p.hc === 'draw' : 'push') : (m > 0 ? 'home' : 'away') === p.hc; } else o.hc = null;
   if (p.score) { const [a, b] = p.score.split(/[:\-]/).map(x => +x.trim()); o.score = isNaN(a) || isNaN(b) ? null : a === hs && b === as; } else o.score = null;
   return o;
 }
 const sgnN = v => (+v > 0 ? '+' : '') + (+v);
 // 핸디는 홈 기준으로 저장 → 화면에는 내가 고른 팀 기준으로 (예: 홈 +7.5에 원정 선택 = 원정 -7.5)
-const hcTxtOf = (p, home, away) => p.hc === 'home' ? `${home} ${sgnN(p.hcLine)}` : `${away} ${sgnN(-p.hcLine)}`;
+const hcTxtOf = (p, home, away) => p.hc === 'home' ? `${home} ${sgnN(p.hcLine)}` : p.hc === 'draw' ? `${home} ${sgnN(p.hcLine)} 핸디무` : `${away} ${sgnN(-p.hcLine)}`;
 const chipR = (txt, v) => v === true ? `<span style="background:#e3f1e8;color:#2f7d4f;border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} ✓</span>`
   : v === false ? `<span style="background:#f8e3df;color:var(--danger);border-radius:8px;padding:1px 8px;white-space:nowrap;text-decoration:line-through;text-decoration-thickness:1px">${txt}</span><span style="color:var(--danger);font-weight:700"> ✗</span>`
   : v === 'push' ? `<span style="background:var(--line);border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} · 적특</span>` : `<span style="white-space:nowrap">${txt}</span>`;
@@ -571,7 +573,7 @@ function myPredForm(g){
   return `<div style="margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);font-size:13px">
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">승패</span>${seg('win', [['home', home + ' 승'], ...(soccer ? [['draw', '무']] : []), ['away', away + ' 승']])}</div>
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">언오버</span><input data-mpi="ouLine" type="number" step="0.5" value="${defOU}" placeholder="기준점" style="width:90px">${seg('ou', [['over', '오버'], ['under', '언더']])}</div>
-    <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">핸디캡</span><input data-mpi="hcLine" type="number" step="0.5" value="${p.hcLine ?? st.hc ?? ''}" placeholder="홈 기준 예: -1.5" style="width:120px">${seg('hc', [['home', home], ['away', away]])}</div>
+    <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">핸디캡</span><input data-mpi="hcLine" type="number" step="0.5" value="${p.hcLine ?? st.hc ?? ''}" placeholder="홈 기준 예: ${soccer ? '-1' : '-1.5'}" style="width:120px">${seg('hc', [['home', home + (soccer ? ' 핸디승' : '')], ...(soccer ? [['draw', '핸디무']] : []), ['away', away + (soccer ? ' 핸디승' : '')]])}</div>
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">스코어</span><input data-mpi="score" value="${esc(p.score || '')}" placeholder="${soccer ? '2:1' : '112:105'} (홈:원정)" style="width:140px"></div>
     <div class="row" style="gap:10px"><span style="min-width:62px">메모</span><input data-mpi="memo" value="${esc(p.memo || '')}" placeholder="근거·느낌" style="flex:1;min-width:160px"></div>
     <div class="row" style="gap:6px;margin-top:10px"><button type="button" class="btn sm pri" data-mpsave="${g.id}">저장</button>${predOf(g) ? `<button type="button" class="btn sm ghost danger" data-mpdel="${g.id}">예측 지우기</button>` : ''}
@@ -647,7 +649,8 @@ function predict(g, H, A){
     let ph = 0, pd = 0, pa = 0; const tot = Array(16).fill(0);
     for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) { const p = pois(i, eh) * pois(j, ea); if (i > j) ph += p; else if (i === j) pd += p; else pa += p; tot[Math.min(i + j, 15)] += p; }
     return {sp, eh, ea, n, ph, pd, pa, over: line => tot.reduce((s, p, k) => s + (k > line ? p : 0), 0),
-      cover: h => { let c = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (i + h > j) c += pois(i, eh) * pois(j, ea); return c; }, defLine: 2.5};
+      cover: h => { let c = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (i + h > j) c += pois(i, eh) * pois(j, ea); return c; },
+      hcDraw: h => { let c = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (i + h === j) c += pois(i, eh) * pois(j, ea); return c; }, defLine: 2.5};
   }
   const sd = SPREAD[sp], ph = normCdf((eh - ea) / sd.m);
   return {sp, eh, ea, n, ph, pd: 0, pa: 1 - ph, over: line => 1 - normCdf((line - (eh + ea)) / sd.t), cover: h => normCdf((eh - ea + h) / sd.m),
@@ -657,8 +660,8 @@ const pc = v => Math.round(v * 100) + '%';
 const ouTxt = (P, line) => { if (line === '' || isNaN(+line)) return '<span class="muted">기준점을 넣어주세요</span>'; const ov = P.over(+line);
   return `→ 오버 <b style="color:var(--ink)">${pc(ov)}</b> · 언더 <b style="color:var(--ink)">${pc(1 - ov)}</b>`; };
 const hcTxt = (g, P, hc) => { if (hc === '' || isNaN(+hc)) return '<span class="muted">숫자를 넣으면 핸디 적용 승 확률이 나와요 (홈팀이 약하면 +)</span>';
-  const cv = P.cover(+hc), home = esc(ko(g.home.name, g.league)), away = esc(ko(g.away.name, g.league));
-  return `→ ${home} ${+hc > 0 ? '+' : ''}${+hc} 핸디승 <b style="color:var(--ink)">${pc(cv)}</b> · ${away} <b style="color:var(--ink)">${pc(1 - cv)}</b>`; };
+  const cv = P.cover(+hc), dw = P.hcDraw ? P.hcDraw(+hc) : 0, home = esc(ko(g.home.name, g.league)), away = esc(ko(g.away.name, g.league));
+  return `→ ${home} ${+hc > 0 ? '+' : ''}${+hc} 핸디승 <b style="color:var(--ink)">${pc(cv)}</b>${dw > 0.001 ? ` · 핸디무 <b style="color:var(--ink)">${pc(dw)}</b>` : ''} · ${away} <b style="color:var(--ink)">${pc(1 - cv - dw)}</b>`; };
 function predictHTML(g, P){
   if (!P) return '<div class="muted" style="margin-top:10px">🔮 예측: 이번 시즌 기록이 부족해요</div>';
   const home = esc(ko(g.home.name, g.league)), away = esc(ko(g.away.name, g.league));
