@@ -548,6 +548,7 @@ const hcTxtOf = (p, home, away) => p.hc === 'home' ? `${home} ${sgnN(p.hcLine)}`
 const chipR = (txt, v) => v === true ? `<span style="background:#e3f1e8;color:#2f7d4f;border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} ✓</span>`
   : v === false ? `<span style="background:#f8e3df;color:var(--danger);border-radius:8px;padding:1px 8px;white-space:nowrap;text-decoration:line-through;text-decoration-thickness:1px">${txt}</span><span style="color:var(--danger);font-weight:700"> ✗</span>`
   : v === 'push' ? `<span style="background:var(--line);border-radius:8px;padding:1px 8px;white-space:nowrap">${txt} · 적특</span>` : `<span style="white-space:nowrap">${txt}</span>`;
+const stars = n => n ? `<span style="color:#d79b2b;letter-spacing:-1px" title="확신 ${n}/5">${'★'.repeat(n)}<span style="color:var(--line)">${'★'.repeat(5 - n)}</span></span>` : '';
 const mark = v => v === true ? '<span style="color:#2f7d4f;font-weight:700">✓</span>' : v === false ? '<span style="color:var(--danger);font-weight:700">✗</span>' : v === 'push' ? '<span class="muted">적특</span>' : '';
 function myPredLine(g){
   const p = predOf(g); if (!p) return '';
@@ -561,7 +562,7 @@ function myPredLine(g){
   const v = Object.values(J).filter(x => x === true || x === false), hit = v.filter(Boolean).length;
   const badge = fin && v.length ? `<span class="tag ${hit === v.length ? 'win' : hit ? '' : 'lose'}" style="margin-left:6px">${hit === v.length ? '🎯 전부 적중' : hit ? `${hit}/${v.length} 적중` : '전부 빗나감'}</span>`
     : g.status === 'live' ? '<span class="tag wait" style="margin-left:6px">경기 중</span>' : '';
-  return `<div style="margin:6px 0 0;font-size:13px;color:var(--muted2);display:flex;flex-wrap:wrap;gap:6px;align-items:center">✍️ <b style="color:var(--ink)">내 예측</b>${badge} ${parts.join(' ') || '<span class="muted">비어 있음</span>'}${p.memo ? ` <span class="muted">— ${esc(p.memo)}</span>` : ''}</div>`;
+  return `<div style="margin:6px 0 0;font-size:13px;color:var(--muted2);display:flex;flex-wrap:wrap;gap:6px;align-items:center">✍️ <b style="color:var(--ink)">내 예측</b>${stars(+p.conf)}${badge} ${parts.join(' ') || '<span class="muted">비어 있음</span>'}${p.memo ? ` <span class="muted">— ${esc(p.memo)}</span>` : ''}</div>`;
 }
 function myPredForm(g){
   const p = S.g.mpDraft || {...(predOf(g) || {})};
@@ -575,6 +576,9 @@ function myPredForm(g){
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">언오버</span><input data-mpi="ouLine" type="number" step="0.5" value="${defOU}" placeholder="기준점" style="width:90px">${seg('ou', [['over', '오버'], ['under', '언더']])}</div>
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">핸디캡</span><input data-mpi="hcLine" type="number" step="0.5" value="${p.hcLine ?? st.hc ?? ''}" placeholder="홈 기준 예: ${soccer ? '-1' : '-1.5'}" style="width:120px">${seg('hc', [['home', home + (soccer ? ' 핸디승' : '')], ...(soccer ? [['draw', '핸디무']] : []), ['away', away + (soccer ? ' 핸디승' : '')]])}</div>
     <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">스코어</span><input data-mpi="score" value="${esc(p.score || '')}" placeholder="${soccer ? '2:1' : '112:105'} (홈:원정)" style="width:140px"></div>
+    <div class="row" style="gap:10px;margin-bottom:8px"><span style="min-width:62px">확신</span>
+      <span>${[1,2,3,4,5].map(n => `<button type="button" data-mps="${n}" title="${['','감','조금','보통','꽤','매우'][n]} 확신" style="background:none;border:0;cursor:pointer;font-size:22px;padding:0 2px;color:${n <= (+p.conf||0) ? '#d79b2b' : 'var(--line)'}">★</button>`).join('')}</span>
+      <span class="muted">${['안 정함','감으로','조금 확신','보통','꽤 확신','매우 확신'][+p.conf||0]}</span></div>
     <div class="row" style="gap:10px"><span style="min-width:62px">메모</span><input data-mpi="memo" value="${esc(p.memo || '')}" placeholder="근거·느낌" style="flex:1;min-width:160px"></div>
     <div class="row" style="gap:6px;margin-top:10px"><button type="button" class="btn sm pri" data-mpsave="${g.id}">저장</button>${predOf(g) ? `<button type="button" class="btn sm ghost danger" data-mpdel="${g.id}">예측 지우기</button>` : ''}
       <span class="muted">고른 걸 다시 누르면 선택이 풀려요. 필요한 칸만 적어도 돼요.</span></div></div>`;
@@ -589,6 +593,7 @@ function bindMyPred(gs){
   document.querySelectorAll('[data-mp]').forEach(b => b.onclick = () => { S.g.mpOpen = S.g.mpOpen === b.dataset.mp ? null : b.dataset.mp; S.g.mpDraft = null; redraw(); });
   const d = S.g.mpDraft; if (!d) return;
   const readInputs = () => document.querySelectorAll('[data-mpi]').forEach(i => d[i.dataset.mpi] = i.value.trim());
+  document.querySelectorAll('[data-mps]').forEach(b => b.onclick = () => { readInputs(); const n = +b.dataset.mps; d.conf = +d.conf === n ? 0 : n; redraw(); });
   document.querySelectorAll('[data-mpf]').forEach(b => b.onclick = () => { readInputs(); const f = b.dataset.mpf; d[f] = d[f] === b.dataset.mpv ? '' : b.dataset.mpv; redraw(); });
   document.querySelectorAll('[data-mpsave]').forEach(b => b.onclick = () => { readInputs(); const g = byId(b.dataset.mpsave);
     if (d.ou && (d.ouLine === '' || isNaN(+d.ouLine))) return toast('언오버 기준점을 넣어주세요');
@@ -628,8 +633,15 @@ function predStatsPanel(Y){
   return `<h2 style="font-size:16px;margin:24px 0 10px">내 예측 적중률 <small class="muted" style="font-weight:400">${Y}년 · 결과 나온 ${list.length}경기 / 적은 ${all.length}경기</small></h2>
     <div class="panel"><div class="tbl" style="border:0"><table><tr><th>리그</th><th class="num">승패</th><th class="num">언오버</th><th class="num">핸디</th><th class="num">스코어</th></tr>
       ${rows.map(([n, l]) => `<tr><td>${esc(n)}</td><td class="num">${rate(l,'win')}</td><td class="num">${rate(l,'ou')}</td><td class="num">${rate(l,'hc')}</td><td class="num">${rate(l,'score')}</td></tr>`).join('')}</table></div>
+      ${(() => { const lv = [5,4,3,2,1].map(n => [n, list.filter(p => +p.conf === n)]).filter(([, l]) => l.length);
+        if (!lv.length) return '';
+        const allRate = l => { const v = l.flatMap(p => ['win','ou','hc','score'].map(k => p.res[k])).filter(x => x === true || x === false), h = v.filter(Boolean).length;
+          return v.length ? `<b>${Math.round(h / v.length * 100)}%</b> <span class="muted">${h}/${v.length}</span>` : '<span class="muted">-</span>'; };
+        return `<h3 style="font-size:14px;margin:14px 0 6px">확신도별 적중률 <small class="muted" style="font-weight:400">별을 많이 준 예측이 정말 더 잘 맞는지</small></h3>
+          <div class="tbl" style="border:0"><table><tr><th>확신</th><th class="num">경기</th><th class="num">전체 항목</th><th class="num">승패</th><th class="num">언오버</th><th class="num">핸디</th></tr>
+          ${lv.map(([n, l]) => `<tr><td>${stars(n)}</td><td class="num">${l.length}</td><td class="num">${allRate(l)}</td><td class="num">${rate(l,'win')}</td><td class="num">${rate(l,'ou')}</td><td class="num">${rate(l,'hc')}</td></tr>`).join('')}</table></div>`; })()}
       <h3 style="font-size:14px;margin:14px 0 6px">최근 예측</h3>
-      ${recent.map(p => `<div style="padding:6px 0;border-top:1px solid var(--line);font-size:13px"><span class="muted">${p.date.slice(5)} ${esc(LEAGUES[p.league] || p.league)}</span> ${esc(p.home)} vs ${esc(p.away)}${p.res && !p.res.void ? ` <b>${p.res.hs}:${p.res.as}</b>` : p.res?.void ? ' <span class="muted">연기·취소</span>' : ' <span class="muted">결과 대기</span>'} — ${txt(p)}</div>`).join('')}</div>`;
+      ${recent.map(p => `<div style="padding:6px 0;border-top:1px solid var(--line);font-size:13px"><span class="muted">${p.date.slice(5)} ${esc(LEAGUES[p.league] || p.league)}</span> ${esc(p.home)} vs ${esc(p.away)}${p.conf ? ' ' + stars(+p.conf) : ''}${p.res && !p.res.void ? ` <b>${p.res.hs}:${p.res.as}</b>` : p.res?.void ? ' <span class="muted">연기·취소</span>' : ' <span class="muted">결과 대기</span>'} — ${txt(p)}</div>`).join('')}</div>`;
 }
 
 // ===== 통계 예측: 시즌 득실(홈/원정 나눠서) + 최근 10경기를 섞어 예상 점수를 내고, 확률로 바꿔요 =====
