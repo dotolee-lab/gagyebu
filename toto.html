@@ -506,7 +506,13 @@ function bindGames(gs){
     S.view = 'list'; S.month = S.edit.date.slice(0,7); render(); window.scrollTo(0,0); });
   const g = S.g.open && byId(S.g.open);
   if (g) Promise.all([sports({league:g.league, kind:'team', team:g.home.id}), sports({league:g.league, kind:'team', team:g.away.id})])
-    .then(([hg, ag]) => { const el = $('#an-' + g.id); if (el) el.outerHTML = analysisHTML(g, hg, ag); })
+    .then(([hg, ag]) => { const el = $('#an-' + g.id); if (!el) return; el.outerHTML = analysisHTML(g, hg, ag);
+      // 언오버 기준점·핸디캡을 바꾸면 그 자리에서 다시 계산
+      const P = predict(g, teamForm(g.home.id, hg, g.start), teamForm(g.away.id, ag, g.start));
+      if (P) document.querySelectorAll(`[data-pl="${g.id}"],[data-ph="${g.id}"]`).forEach(i => i.oninput = () => {
+        const sk = g.league + ':' + g.id, st = S.g.pred[sk] = S.g.pred[sk] || {};
+        if (i.dataset.pl) { st.line = i.value; $(`[data-po="${g.id}"]`).innerHTML = ouTxt(P, i.value); }
+        else { st.hc = i.value; $(`[data-pc="${g.id}"]`).innerHTML = hcTxt(g, P, i.value); } }); })
     .catch(e => { const el = $('#an-' + g.id); if (el) el.textContent = e.message; });
 }
 // 팀 기준 성적: 최근 5경기, 이번 시즌 홈/원정, 득실 평균
@@ -516,6 +522,58 @@ function teamForm(teamId, games, before){
   const all = done.map(res), rec = l => ({w: l.filter(x => x.r==='W').length, d: l.filter(x => x.r==='D').length, l: l.filter(x => x.r==='L').length});
   const avg = (l, k) => l.length ? (l.reduce((s,x) => s + (+x[k]||0), 0) / l.length).toFixed(1) : '-';
   return {last5: all.slice(-5), all, total: rec(all), home: rec(all.filter(x => x.home)), away: rec(all.filter(x => !x.home)), gf: avg(all,'f'), ga: avg(all,'a')};
+}
+// ===== 통계 예측: 시즌 득실(홈/원정 나눠서) + 최근 10경기를 섞어 예상 점수를 내고, 확률로 바꿔요 =====
+const normCdf = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
+const pois = (k, l) => { let p = Math.exp(-l); for (let i = 1; i <= k; i++) p *= l / i; return p; };
+const SPREAD = {basketball:{m:12.5, t:18}, baseball:{m:4.3, t:4.4}};   // 점수차·총점의 흔한 흔들림(표준편차)
+function predict(g, H, A){
+  const sp = SPORT(g.league), mean = (l, k) => l.length ? l.reduce((s,x) => s + (+x[k]||0), 0) / l.length : null;
+  // 홈팀은 홈경기 기록, 원정팀은 원정경기 기록 위주 (경기 수가 적으면 전체 기록으로)
+  const side = (T, home) => { const l = T.all.filter(x => x.home === home); return l.length >= 4 ? l : T.all; };
+  const blend = (T, home, k) => { const s = mean(side(T, home), k), rc = mean(T.all.slice(-10), k); return s == null ? null : rc == null ? s : s * 0.6 + rc * 0.4; };
+  const hF = blend(H, true, 'f'), hA = blend(H, true, 'a'), aF = blend(A, false, 'f'), aA = blend(A, false, 'a');
+  if ([hF, hA, aF, aA].some(v => v == null)) return null;
+  const eh = (hF + aA) / 2, ea = (aF + hA) / 2, n = Math.min(H.all.length, A.all.length);
+  if (sp === 'soccer') {
+    let ph = 0, pd = 0, pa = 0; const tot = Array(16).fill(0);
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) { const p = pois(i, eh) * pois(j, ea); if (i > j) ph += p; else if (i === j) pd += p; else pa += p; tot[Math.min(i + j, 15)] += p; }
+    return {sp, eh, ea, n, ph, pd, pa, over: line => tot.reduce((s, p, k) => s + (k > line ? p : 0), 0),
+      cover: h => { let c = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) if (i + h > j) c += pois(i, eh) * pois(j, ea); return c; }, defLine: 2.5};
+  }
+  const sd = SPREAD[sp], ph = normCdf((eh - ea) / sd.m);
+  return {sp, eh, ea, n, ph, pd: 0, pa: 1 - ph, over: line => 1 - normCdf((line - (eh + ea)) / sd.t), cover: h => normCdf((eh - ea + h) / sd.m),
+    defLine: Math.floor(eh + ea) + 0.5};
+}
+const pc = v => Math.round(v * 100) + '%';
+const ouTxt = (P, line) => { if (line === '' || isNaN(+line)) return '<span class="muted">기준점을 넣어주세요</span>'; const ov = P.over(+line);
+  return `→ 오버 <b style="color:var(--ink)">${pc(ov)}</b> · 언더 <b style="color:var(--ink)">${pc(1 - ov)}</b>`; };
+const hcTxt = (g, P, hc) => { if (hc === '' || isNaN(+hc)) return '<span class="muted">숫자를 넣으면 핸디 적용 승 확률이 나와요 (홈팀이 약하면 +)</span>';
+  const cv = P.cover(+hc), home = esc(ko(g.home.name, g.league)), away = esc(ko(g.away.name, g.league));
+  return `→ ${home} ${+hc > 0 ? '+' : ''}${+hc} 핸디승 <b style="color:var(--ink)">${pc(cv)}</b> · ${away} <b style="color:var(--ink)">${pc(1 - cv)}</b>`; };
+function predictHTML(g, P){
+  if (!P) return '<div class="muted" style="margin-top:10px">🔮 예측: 이번 시즌 기록이 부족해요</div>';
+  const home = esc(ko(g.home.name, g.league)), away = esc(ko(g.away.name, g.league));
+  const st = S.g.pred = S.g.pred || {}, key = g.id, sk = g.league + ':' + g.id, line = st[sk]?.line ?? P.defLine, hc = st[sk]?.hc ?? '';
+  const dec = P.sp === 'soccer' ? 1 : 1, fx = v => P.sp === 'soccer' ? v.toFixed(1) : v.toFixed(dec);
+  const best = [['홈승', P.ph], ...(P.sp === 'soccer' ? [['무', P.pd]] : []), ['원정승', P.pa]].sort((a,b) => b[1] - a[1])[0];
+  const conf = P.n < 8 ? '표본 적음' : Math.abs(best[1] - 0.5) < 0.08 && P.sp !== 'soccer' ? '박빙' : '';
+  const bar = `<div style="display:flex;height:10px;border-radius:6px;overflow:hidden;margin:6px 0 4px;background:var(--line)">
+      <i style="width:${P.ph*100}%;background:var(--accent)"></i>${P.sp === 'soccer' ? `<i style="width:${P.pd*100}%;background:var(--muted)"></i>` : ''}<i style="width:${P.pa*100}%;background:#c58b4a"></i></div>`;
+  return `<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+    <div><b style="color:var(--ink)">🔮 통계 예측</b> <span class="muted">${conf ? `· ${conf}` : ''} · 두 팀 이번 시즌 ${P.n}경기 이상 기준</span></div>
+    <div class="row" style="justify-content:space-between;margin-top:6px"><span>${home} <b style="color:var(--ink)">${pc(P.ph)}</b></span>${P.sp === 'soccer' ? `<span>무 <b style="color:var(--ink)">${pc(P.pd)}</b></span>` : ''}<span>${away} <b style="color:var(--ink)">${pc(P.pa)}</b></span></div>
+    ${bar}
+    <div>예상 스코어 <b style="color:var(--ink)">${fx(P.eh)} : ${fx(P.ea)}</b> · 예상 총점 ${fx(P.eh + P.ea)} → 예측 <b style="color:var(--ink)">${best[0] === '홈승' ? home + ' 승' : best[0] === '원정승' ? away + ' 승' : '무승부'}</b></div>
+    <div class="row" style="gap:8px;margin-top:8px;align-items:center">
+      <span>언오버 기준</span><input data-pl="${key}" type="number" step="0.5" value="${line}" style="width:90px">
+      <span data-po="${key}">${ouTxt(P, line)}</span></div>
+    <div class="row" style="gap:8px;margin-top:6px;align-items:center">
+      <span>핸디캡 (홈 기준)</span><input data-ph="${key}" type="number" step="0.5" value="${esc(hc)}" placeholder="예: -1.5" style="width:90px">
+      <span data-pc="${key}">${hcTxt(g, P, hc)}</span></div>
+    <div class="muted" style="font-size:11px;margin-top:6px">시즌 홈·원정 득실과 최근 10경기만으로 낸 숫자예요. 부상·선발·일정은 반영 안 돼서 참고용으로만 보세요.</div>
+  </div>`;
 }
 function analysisHTML(g, hg, ag){
   const soccer = SPORT(g.league) === 'soccer', H = teamForm(g.home.id, hg, g.start), A = teamForm(g.away.id, ag, g.start);
@@ -530,6 +588,7 @@ function analysisHTML(g, hg, ag){
   return `<div style="padding:10px 0 4px;border-top:1px solid var(--line);margin-top:8px;color:var(--muted2);font-size:13px">
     <div class="row" style="align-items:flex-start;gap:18px">${col(g.home.name, H, '홈')}${col(g.away.name, A, '원정')}</div>
     <div style="margin-top:8px">이번 시즌 맞대결 ${h2h.length ? `${esc(ko(g.home.name, g.league))} 기준 ${recTxt({w:h2h.filter(x=>x.r==='W').length, d:h2h.filter(x=>x.r==='D').length, l:h2h.filter(x=>x.r==='L').length})} — ` + h2h.slice(-5).map(x => `${x.home?'홈':'원정'} ${x.f}:${x.a}`).join(', ') : '기록 없음'}</div>
+    <div class="pred-box">${predictHTML(g, predict(g, H, A))}</div>
   </div>`;
 }
 function standingsHTML(st){
