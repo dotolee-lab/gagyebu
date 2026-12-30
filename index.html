@@ -1794,14 +1794,18 @@ function importCardRows(rows){
   let pm = set().lastImportPm && set().payMethods.some(p => p.name === set().lastImportPm) ? set().lastImportPm : (set().payMethods.find(p => !p.shared) || set().payMethods[0] || {name:''}).name;
   const hi = findHeader(rows);
   if (hi < 0) return toast('이용일자·이용금액 열을 찾지 못했어요');
-  const h = rows[hi].map(norm);
-  const col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
-  const cD = col(/이용일/, /매출일/, /거래일/, /승인일/, /사용일/, /결제일/, /날짜|일자/),
-        cA = col(/이용금액/, /승인금액/, /매출금액/, /거래금액/, /^금액/, /금액/),
+  let h, col, cD, cA, cM, cWho, cDet, cInst, cCat, cCard, cKind, cVou, cCancel, cCancelAmt, cBuy, cNation;
+  // 한 파일에 「국내이용내역」「해외이용내역」처럼 머리글이 여러 번 나오면, 머리글을 만날 때마다 열 위치를 다시 잡아요
+  const mapCols = hrow => { h = hrow.map(norm);
+  col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
+  cD = col(/이용일/, /매출일/, /거래일/, /승인일/, /사용일/, /결제일/, /날짜|일자/),
+        cA = col(/이용금액/, /승인금액/, /매출금액/, /거래금액/, /청구금액/, /원화.*금액|원화환산/, /^금액/, /금액/),
         cM = col(/가맹점/, /이용하신곳|이용처|사용처/, /^내용$/),
         cWho = col(/^구분$/), cDet = col(/세부/), cInst = col(/할부개월|할부기간/), cCat = h.findIndex((c,i) => /^(내용|메모|분류)$/.test(c) && i !== cM),
         cCard = col(/이용카드|카드명|카드종류|사용카드/, /결제채널/),
-        cKind = [col(/결제구분/), col(/거래구분/), col(/거래유형/)].filter(i => i >= 0), cVou = col(/온누리|상품권사용/), cCancel = col(/취소여부/), cCancelAmt = col(/취소금액/), cBuy = col(/매입여부/);
+        cKind = [col(/결제구분/), col(/거래구분/), col(/거래유형/)].filter(i => i >= 0), cVou = col(/온누리|상품권사용/), cCancel = col(/취소여부/), cCancelAmt = col(/취소금액/), cBuy = col(/매입여부/), cNation = col(/^국가$/); };
+  mapCols(rows[hi]);
+  const isHeaderRow = r => r.some(c => /이용일|거래일|승인일|매출일|사용일|결제일|날짜|일자/.test(norm(c))) && r.some(c => /금액/.test(norm(c)));
   // 한 파일에 여러 카드가 섞여 있으면(롯데카드 등) 카드 이름으로 결제수단을 나눠요
   const cardKey = raw => String(raw || '').replace(/^\s*(본인|가족)\s*/, '').replace(/\(.*?\)/g, '').replace(/^모바일\s*/, '').trim();
   const pmBase = n => kwNorm(String(n).replace(/\(.*?\)/g, ''));
@@ -1814,13 +1818,18 @@ function importCardRows(rows){
   const whoMap = {'공용':'s'}; set().members.forEach(m => whoMap[m.name] = m.id);
   const items = [], skipped = [];
   for (const r of rows.slice(hi+1)) {
+    if (isHeaderRow(r)) { mapCols(r); continue; }
     const date = parseDate(r[cD]);
-    const amt = +(r[cA]||'').replace(/[^\d-]/g,'');
+    let amt = +String(r[cA]||'').replace(/[^\d.-]/g,'').replace(/\.\d*$/,'');
     if (!date || !amt) { skipped.push(r); continue; }
     // 결제구분·거래유형이 「취소」인 행: 그 행은 빼고, 같은 가맹점·금액의 원래 결제도 같이 빼요
     if (cKind.some(i => /취소|환불/.test(String(r[i])))) { canceled++; cancels.push({detail: cM >= 0 ? r[cM] : '', amt: Math.abs(amt)}); continue; }
     // 취소된 결제는 빼요 (취소여부 Y 또는 취소금액이 있는 행)
-    if ((cCancel >= 0 && /^y/i.test(String(r[cCancel]).trim())) || (cCancelAmt >= 0 && +(String(r[cCancelAmt]||'').replace(/[^\d]/g,'')) >= Math.abs(amt)) || amt < 0) { canceled++; continue; }
+    // 부분취소(취소금액이 이용금액보다 작음)는 남은 금액만 넣어요
+    const cAmt = cCancelAmt >= 0 ? +(String(r[cCancelAmt]||'').replace(/[^\d]/g,'')) || 0 : 0;
+    let partial = 0;
+    if (cAmt > 0 && cAmt < Math.abs(amt)) { partial = cAmt; amt = Math.abs(amt) - cAmt; }
+    else if ((cCancel >= 0 && /^y/i.test(String(r[cCancel]).trim())) || (cAmt > 0 && cAmt >= Math.abs(amt)) || amt < 0) { canceled++; continue; }
     let rowPm = pm, ck = '';
     if (cCard >= 0 && r[cCard]) { ck = cardKey(r[cCard]); if (!(ck in cardMapNow)) cardMapNow[ck] = guessPm(ck); rowPm = cardMapNow[ck]; }
     const detail = cM >= 0 ? r[cM] : '';
@@ -1833,7 +1842,7 @@ function importCardRows(rows){
     if (S.data.entries.some(e => e.date===date && +e.amount===amt && e.detail===detail)) { skipped.push(r); continue; }
     const vou = cVou >= 0 ? Math.min(amt, +(String(r[cVou]||'').replace(/[^\d]/g,'')) || 0) : 0;
     items.push({id:uid(), type:'expense', date, amount:amt, category, detail, member, payMethod:rowPm, _how: payApp && payAppCat && category === payAppCat ? 'payapp' : auto.how, _card:ck, ...(vou ? {voucher:vou} : {}),
-      memo: cDet >= 0 ? r[cDet] : '', month:'', settled:false, ...((n => n > 1 ? {installments:n} : {})(cInst >= 0 ? +(String(r[cInst]).match(/\d+/) || [0])[0] : 0))});
+      memo: [cDet >= 0 ? r[cDet] : '', partial ? `부분취소 −${won(partial)}` : '', cNation >= 0 && r[cNation] ? `해외(${r[cNation]})` : ''].filter(Boolean).join(' · '), month:'', settled:false, ...((n => n > 1 ? {installments:n} : {})(cInst >= 0 ? +(String(r[cInst]).match(/\d+/) || [0])[0] : 0))});
   }
   cancels.forEach(c => { const i = items.findIndex(e => e.detail === c.detail && e.amount === c.amt); if (i >= 0) { items.splice(i, 1); canceled++; } });
   if (!items.length) return toast(`새로 가져올 내역이 없어요${canceled ? ` (취소 ${canceled}건 제외)` : ''}`);
